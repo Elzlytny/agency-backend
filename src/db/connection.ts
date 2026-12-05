@@ -39,7 +39,11 @@ export function getDb(customPath?: string): Database.Database {
 }
 
 export function runMigrations(db = getDb()): void {
-  const migrationsDir = path.join(__dirname, 'migrations');
+  const localMigrations = path.join(__dirname, 'migrations');
+  const fallbackMigrations = path.resolve(__dirname, '../../src/db/migrations');
+  const migrationsDir = fs.existsSync(localMigrations)
+    ? localMigrations
+    : fallbackMigrations;
   const files = fs
     .readdirSync(migrationsDir)
     .filter((f) => f.endsWith('.sql'))

@@ -113,10 +113,34 @@ class ExecutionEngine {
     })();
   }
 
+  private recordHeartbeat(): void {
+    const now = new Date().toISOString();
+    this.lastHeartbeatAt = now;
+    try {
+      const db = getDb();
+      db.prepare(
+        `
+        INSERT INTO system_settings (key, value_json, updated_at)
+        VALUES ('worker_heartbeat', ?, ?)
+        ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at
+      `,
+      ).run(
+        JSON.stringify({
+          workerId: this.workerId,
+          isProcessing: this.isProcessing,
+          heartbeatAt: now,
+        }),
+        now,
+      );
+    } catch {
+      // Ignore transient heartbeat errors
+    }
+  }
+
   async processNextTask(): Promise<boolean> {
     if (this.isProcessing) return false;
     this.isProcessing = true;
-    this.lastHeartbeatAt = new Date().toISOString();
+    this.recordHeartbeat();
 
     try {
       const task = this.claimNextEligibleTask();
@@ -321,10 +345,10 @@ class ExecutionEngine {
   start(): void {
     this.recoverStaleTasks();
     if (this.timer) return;
+    this.recordHeartbeat();
     this.timer = setInterval(() => {
       void this.processNextTask();
     }, env.workerPollMs);
-    this.lastHeartbeatAt = new Date().toISOString();
   }
 
   stop(): void {
@@ -335,11 +359,45 @@ class ExecutionEngine {
   }
 
   getStatus() {
+    let running = Boolean(this.timer);
+    let workerId = this.workerId;
+    let isProcessing = this.isProcessing;
+    let lastHeartbeatAt = this.lastHeartbeatAt;
+
+    if (!running) {
+      try {
+        const db = getDb();
+        const row = db
+          .prepare(
+            `SELECT value_json FROM system_settings WHERE key = 'worker_heartbeat'`,
+          )
+          .get() as { value_json: string } | undefined;
+        if (row) {
+          const parsed = JSON.parse(row.value_json) as {
+            workerId?: string;
+            isProcessing?: boolean;
+            heartbeatAt?: string;
+          };
+          if (parsed.heartbeatAt) {
+            const ageMs = Date.now() - new Date(parsed.heartbeatAt).getTime();
+            if (ageMs >= 0 && ageMs < 15000) {
+              running = true;
+              workerId = parsed.workerId ?? workerId;
+              isProcessing = Boolean(parsed.isProcessing);
+              lastHeartbeatAt = parsed.heartbeatAt;
+            }
+          }
+        }
+      } catch {
+        // Ignore if DB unavailable
+      }
+    }
+
     return {
-      workerId: this.workerId,
-      running: Boolean(this.timer),
-      isProcessing: this.isProcessing,
-      lastHeartbeatAt: this.lastHeartbeatAt,
+      workerId,
+      running,
+      isProcessing,
+      lastHeartbeatAt,
     };
   }
 }
