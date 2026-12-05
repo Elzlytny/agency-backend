@@ -1,0 +1,45 @@
+services:
+  agency-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "4000:4000"
+    environment:
+      PORT: 4000
+      HOST: 0.0.0.0
+      NODE_ENV: production
+      DATABASE_PATH: /app/storage/agency.db
+      STORAGE_ROOT: /app/storage
+      EMBEDDED_WORKER: "false"
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://localhost:5174}
+      SESSION_SECRET: ${SESSION_SECRET:-change-me-in-production}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-change-me-32-byte-aes-key-in-prod}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      VOICE_PROVIDER: ${VOICE_PROVIDER:-browser-simulation}
+    volumes:
+      - agency_storage:/app/storage
+    restart: unless-stopped
+
+  agency-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["node", "dist/worker.js"]
+    environment:
+      NODE_ENV: production
+      DATABASE_PATH: /app/storage/agency.db
+      STORAGE_ROOT: /app/storage
+      SESSION_SECRET: ${SESSION_SECRET:-change-me-in-production}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-change-me-32-byte-aes-key-in-prod}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    volumes:
+      - agency_storage:/app/storage
+    depends_on:
+      - agency-api
+    restart: unless-stopped
+
+volumes:
+  agency_storage:
